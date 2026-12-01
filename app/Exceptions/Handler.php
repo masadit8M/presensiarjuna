@@ -3,6 +3,8 @@
 namespace App\Exceptions;
 
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
+use Illuminate\Support\Facades\Auth;
+use Spatie\Permission\Exceptions\UnauthorizedException;
 use Throwable;
 
 class Handler extends ExceptionHandler
@@ -45,6 +47,22 @@ class Handler extends ExceptionHandler
     {
         $this->reportable(function (Throwable $e) {
             //
+        });
+
+        $this->renderable(function (UnauthorizedException $e, $request) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $e->getMessage()], 403);
+            }
+
+            if (!Auth::guard('user')->check()) {
+                return redirect('/panel')->with([
+                    'warning' => 'Sesi login admin Anda telah berakhir. Silakan login kembali.',
+                ]);
+            }
+
+            return redirect('/panel/dashboardadmin')->with([
+                'warning' => 'Anda tidak memiliki izin untuk mengakses halaman tersebut.',
+            ]);
         });
     }
 }

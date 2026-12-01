@@ -332,11 +332,11 @@ class FiturTambahanSchemaService
                         }
                     }
 
-                    $sumGaji = DB::table('penggajian_detail')->where('periode_id', $periode->id)->sum('gaji_bersih');
-                    DB::table('penggajian_periode')->where('id', $periode->id)->update([
-                        'total_gaji' => $sumGaji,
-                        'updated_at' => now(),
-                    ]);
+                    $periodeUpdate = ['updated_at' => now()];
+                    if (Schema::hasColumn('penggajian_periode', 'total_gaji')) {
+                        $periodeUpdate['total_gaji'] = DB::table('penggajian_detail')->where('periode_id', $periode->id)->sum('gaji_bersih');
+                    }
+                    DB::table('penggajian_periode')->where('id', $periode->id)->update($periodeUpdate);
                 }
             }
 

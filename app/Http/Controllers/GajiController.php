@@ -58,6 +58,21 @@ class GajiController extends Controller
     }
 
     /**
+     * Safely touch `penggajian_periode` summary columns only when present in the active DB schema.
+     */
+    private static function touchPeriodeTotals(int $periodeId): void
+    {
+        $payload = ['updated_at' => now()];
+        if (Schema::hasColumn('penggajian_periode', 'total_karyawan')) {
+            $payload['total_karyawan'] = DB::table('penggajian_detail')->where('periode_id', $periodeId)->count();
+        }
+        if (Schema::hasColumn('penggajian_periode', 'total_gaji')) {
+            $payload['total_gaji'] = DB::table('penggajian_detail')->where('periode_id', $periodeId)->sum('gaji_bersih');
+        }
+        DB::table('penggajian_periode')->where('id', $periodeId)->update($payload);
+    }
+
+    /**
      * Auto check and initialize database tables if they do not exist.
      * Guarantees zero downtime/crashes even without running manual artisan migrate.
      */
@@ -693,12 +708,7 @@ class GajiController extends Controller
                 $totalGenerated++;
             }
 
-            $sumGajiBersih = DB::table('penggajian_detail')->where('periode_id', $periodeId)->sum('gaji_bersih');
-            DB::table('penggajian_periode')->where('id', $periodeId)->update([
-                'total_karyawan' => $totalGenerated,
-                'total_gaji' => $sumGajiBersih,
-                'updated_at' => now(),
-            ]);
+            self::touchPeriodeTotals((int) $periodeId);
 
             DB::commit();
             return $totalGenerated;
@@ -996,13 +1006,7 @@ class GajiController extends Controller
         }
 
         if ($totalAdded > 0) {
-            $updatedTotalKaryawan = DB::table('penggajian_detail')->where('periode_id', $periodeId)->count();
-            $updatedTotalGaji = DB::table('penggajian_detail')->where('periode_id', $periodeId)->sum('gaji_bersih');
-            DB::table('penggajian_periode')->where('id', $periodeId)->update([
-                'total_karyawan' => $updatedTotalKaryawan,
-                'total_gaji' => $updatedTotalGaji,
-                'updated_at' => now(),
-            ]);
+            self::touchPeriodeTotals((int) $periodeId);
         }
 
         return $totalAdded;
@@ -2395,11 +2399,7 @@ class GajiController extends Controller
                 $syncedSlips++;
             }
 
-            $sumGaji = DB::table('penggajian_detail')->where('periode_id', $periode->id)->sum('gaji_bersih');
-            DB::table('penggajian_periode')->where('id', $periode->id)->update([
-                'total_gaji' => $sumGaji,
-                'updated_at' => now(),
-            ]);
+            self::touchPeriodeTotals((int) $periode->id);
         }
 
         $nama = $currentKaryawan ? $currentKaryawan->nama_lengkap : $nik;
@@ -2537,11 +2537,7 @@ class GajiController extends Controller
             }
         }
 
-        $sumGaji = DB::table('penggajian_detail')->where('periode_id', $id)->sum('gaji_bersih');
-        DB::table('penggajian_periode')->where('id', $id)->update([
-            'total_gaji' => $sumGaji,
-            'updated_at' => now(),
-        ]);
+        self::touchPeriodeTotals((int) $id);
 
         return redirect()->back()->with(['success' => 'Berhasil menyinkronkan standar gaji, tunjangan, dan potongan dari Master Gaji untuk ' . $updatedCount . ' slip karyawan! Presensi kehadiran tetap aman.']);
     }
