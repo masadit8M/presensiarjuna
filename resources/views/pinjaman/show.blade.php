@@ -82,6 +82,15 @@
                                     <td>{{ $pinjaman->keterangan ?: '-' }}</td>
                                 </tr>
                             </table>
+                            @if ($pinjaman->status === 'lunas' && $pinjaman->potong_gaji)
+                                <div class="alert alert-info py-2 small mb-0 mt-2">
+                                    <strong>Info Master Gaji:</strong> Karena pinjaman ini sudah berstatus <strong>Lunas</strong> (Sisa Rp 0), potongan kasbon di Master Gaji otomatis dikembalikan ke <strong>Rp 0</strong>. Jika cicilan ini sebenarnya <em>belum</em> dipotong/dibayar, klik <strong>Hapus</strong> pada riwayat angsuran di sebelah kanan.
+                                </div>
+                            @elseif ($pinjaman->status === 'berjalan' && $pinjaman->potong_gaji)
+                                <div class="alert alert-success py-2 small mb-0 mt-2">
+                                    <strong>Tersinkron ke Master Gaji:</strong> Cicilan <strong>Rp {{ number_format(min($pinjaman->nominal_angsuran_per_bulan, $pinjaman->sisa_pinjaman), 0, ',', '.') }}/bln</strong> otomatis masuk ke kolom Potongan Kasbon di Master Gaji.
+                                </div>
+                            @endif
                         </div>
                     </div>
 
@@ -93,6 +102,9 @@
                             <form action="/pinjaman/{{ $pinjaman->id }}/angsuran" method="POST">
                                 @csrf
                                 <div class="card-body">
+                                    <div class="alert alert-warning py-2 small">
+                                        <strong>Perhatian:</strong> Hanya isi form ini jika pembayaran/potongan gaji <strong>benar-benar sudah terjadi</strong>. Jika baru akan dipotong pada gajian mendatang, biarkan status <em>Berjalan</em> agar tetap tampil di Master Gaji.
+                                    </div>
                                     <div class="row">
                                         <div class="col-6 mb-3">
                                             <label class="form-label">Angsuran Ke-</label>

@@ -174,13 +174,22 @@
                                 @endif
                             </td>
                             <td class="text-nowrap">
+                                @php
+                                    $hasDeduction = ($k->potongan_kasbon ?? 0) > 0 || ($k->bpjs_kesehatan ?? 0) > 0 || ($k->potongan_lainnya ?? 0) > 0;
+                                @endphp
                                 @if (($k->potongan_kasbon ?? 0) > 0)
-                                    <span class="badge bg-danger-lt fw-bold">Kasbon: Rp {{ number_format($k->potongan_kasbon, 0, ',', '.') }}</span>
-                                @elseif (($k->bpjs_kesehatan ?? 0) > 0)
-                                    <span class="badge bg-warning-lt">BPJS: Rp {{ number_format($k->bpjs_kesehatan, 0, ',', '.') }}</span>
-                                @elseif (($k->potongan_lainnya ?? 0) > 0)
-                                    <span class="badge bg-secondary-lt">Rp {{ number_format($k->potongan_lainnya, 0, ',', '.') }}</span>
-                                @else
+                                    <div><span class="badge bg-danger-lt fw-bold">Kasbon: Rp {{ number_format($k->potongan_kasbon, 0, ',', '.') }}</span></div>
+                                    @if(!empty($k->ket_potongan_kasbon))
+                                        <div class="text-muted small">{{ $k->ket_potongan_kasbon }}</div>
+                                    @endif
+                                @endif
+                                @if (($k->bpjs_kesehatan ?? 0) > 0)
+                                    <div class="mt-1"><span class="badge bg-warning-lt">BPJS: Rp {{ number_format($k->bpjs_kesehatan, 0, ',', '.') }}</span></div>
+                                @endif
+                                @if (($k->potongan_lainnya ?? 0) > 0)
+                                    <div class="mt-1"><span class="badge bg-secondary-lt">Lainnya: Rp {{ number_format($k->potongan_lainnya, 0, ',', '.') }}</span></div>
+                                @endif
+                                @if (!$hasDeduction)
                                     <span class="text-muted">Rp 0</span>
                                 @endif
                             </td>

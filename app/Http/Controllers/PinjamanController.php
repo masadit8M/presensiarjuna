@@ -6,6 +6,7 @@ use App\Services\FiturTambahanSchemaService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 
@@ -14,11 +15,11 @@ class PinjamanController extends Controller
     /**
      * Sync an employee's active kasbon installment to `gaji_master` so payroll stays in sync.
      */
-    private function syncKasbonToGajiMaster(string $nik): void
+    private function syncKasbonToGajiMaster(string $nik): float
     {
         try {
             if (!Schema::hasTable('gaji_master')) {
-                return;
+                return 0;
             }
             $allNiks = FiturTambahanSchemaService::getAllNiksForKaryawan($nik);
             $kasbonInfo = FiturTambahanSchemaService::getActiveKasbonInstallment($allNiks);
@@ -31,9 +32,23 @@ class PinjamanController extends Controller
                         'ket_potongan_kasbon' => $kasbonInfo['keterangan'],
                         'updated_at' => now(),
                     ]);
+                } elseif ($kasbonInfo['nominal'] > 0) {
+                    DB::table('gaji_master')->insert([
+                        'nik' => $targetNik,
+                        'gaji_pokok' => 0,
+                        'tunjangan_transportasi' => 0,
+                        'potongan_kasbon' => $kasbonInfo['nominal'],
+                        'ket_potongan_kasbon' => $kasbonInfo['keterangan'],
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
                 }
             }
+
+            return (float) $kasbonInfo['nominal'];
         } catch (\Throwable $e) {
+            Log::error('Gagal sinkron kasbon ke gaji_master: ' . $e->getMessage(), ['nik' => $nik]);
+            return 0;
         }
     }
 
@@ -250,13 +265,28 @@ class PinjamanController extends Controller
             'updated_at' => now(),
         ]);
 
-        $this->recalculateLoanBalance($id);
+        $syncedNominal = $this->recalculateLoanBalance($id);
 
         if ($oldNik !== $request->nik) {
             $this->syncKasbonToGajiMaster($oldNik);
         }
 
-        return redirect('/pinjaman/' . $id)->with(['success' => 'Data Pinjaman / Kasbon (' . $pinjaman->nomor_pinjaman . ') berhasil diperbarui dan disinkronkan ke Master Gaji!']);
+        $updatedLoan = DB::table('pinjaman_pegawai')->where('id', $id)->first();
+        if ($updatedLoan && $potongGaji === 1 && $updatedLoan->status === 'lunas') {
+            return redirect('/pinjaman/' . $id)->with([
+                'warning' => 'Perubahan data ' . $pinjaman->nomor_pinjaman . ' tersimpan, TETAPI Potongan Kasbon di Master Gaji tetap Rp 0 karena status pinjaman saat ini LUNAS (sudah ada angsuran masuk Rp ' . number_format($updatedLoan->total_dibayar, 0, ',', '.') . '). Jika cicilan sebenarnya belum dibayar/belum dipotong gaji, hapus riwayat angsuran di samping kanan agar status kembali Berjalan dan otomatis muncul di Master Gaji.',
+            ]);
+        }
+
+        if ($potongGaji === 0) {
+            return redirect('/pinjaman/' . $id)->with([
+                'success' => 'Data Pinjaman / Kasbon (' . $pinjaman->nomor_pinjaman . ') berhasil diperbarui. Opsi Potong Slip Gaji nonaktif sehingga Master Gaji diset Rp 0.',
+            ]);
+        }
+
+        return redirect('/pinjaman/' . $id)->with([
+            'success' => 'Data Pinjaman / Kasbon (' . $pinjaman->nomor_pinjaman . ') berhasil diperbarui dan disinkronkan ke Master Gaji (Rp ' . number_format($syncedNominal, 0, ',', '.') . ')!',
+        ]);
     }
 
     /**
@@ -348,11 +378,11 @@ class PinjamanController extends Controller
     /**
      * Recalculate `total_dibayar`, `sisa_pinjaman`, and `status` for a loan.
      */
-    private function recalculateLoanBalance($pinjamanId): void
+    private function recalculateLoanBalance($pinjamanId): float
     {
         $pinjaman = DB::table('pinjaman_pegawai')->where('id', $pinjamanId)->first();
         if (!$pinjaman) {
-            return;
+            return 0;
         }
 
         $totalDibayar = (float) DB::table('pinjaman_angsuran')
@@ -369,6 +399,6 @@ class PinjamanController extends Controller
             'updated_at' => now(),
         ]);
 
-        $this->syncKasbonToGajiMaster($pinjaman->nik);
+        return $this->syncKasbonToGajiMaster($pinjaman->nik);
     }
 }

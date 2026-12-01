@@ -2097,11 +2097,16 @@ class GajiController extends Controller
                     $grouped[$normName]['primary']->tarif_ekskul = $row->tarif_ekskul;
                     $grouped[$normName]['primary']->tarif_lembur = $row->tarif_lembur;
                     $grouped[$normName]['primary']->potongan_kasbon = $row->potongan_kasbon;
+                    $grouped[$normName]['primary']->ket_potongan_kasbon = $row->ket_potongan_kasbon;
                     $grouped[$normName]['primary']->bpjs_kesehatan = $row->bpjs_kesehatan;
                     $grouped[$normName]['primary']->potongan_lainnya = $row->potongan_lainnya;
+                    $grouped[$normName]['primary']->ket_potongan_lainnya = $row->ket_potongan_lainnya;
                     $grouped[$normName]['primary']->gaji_harian = $row->gaji_harian;
                     $grouped[$normName]['primary']->insentif_pagi = $row->insentif_pagi;
                     $grouped[$normName]['primary']->hak_pool_spp = $row->hak_pool_spp;
+                } elseif (($row->potongan_kasbon ?? 0) > 0 && ($grouped[$normName]['primary']->potongan_kasbon ?? 0) <= 0) {
+                    $grouped[$normName]['primary']->potongan_kasbon = $row->potongan_kasbon;
+                    $grouped[$normName]['primary']->ket_potongan_kasbon = $row->ket_potongan_kasbon;
                 }
             }
         }
