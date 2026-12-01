@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Validator;
 
 class PinjamanController extends Controller
 {
@@ -186,7 +187,76 @@ class PinjamanController extends Controller
             ->orderBy('id', 'asc')
             ->get();
 
-        return view('pinjaman.show', compact('pinjaman', 'angsuran'));
+        $karyawanList = DB::table('karyawan')
+            ->leftJoin('cabang', 'karyawan.kode_cabang', '=', 'cabang.kode_cabang')
+            ->select('karyawan.nik', 'karyawan.nama_lengkap', 'karyawan.jabatan', 'cabang.nama_cabang')
+            ->orderBy('karyawan.nama_lengkap')
+            ->get();
+
+        return view('pinjaman.show', compact('pinjaman', 'angsuran', 'karyawanList'));
+    }
+
+    /**
+     * Admin: Update an existing employee loan / kasbon and resync balances & Master Gaji.
+     */
+    public function update(Request $request, $id)
+    {
+        FiturTambahanSchemaService::ensureTablesExist();
+
+        $pinjaman = DB::table('pinjaman_pegawai')->where('id', $id)->first();
+        if (!$pinjaman) {
+            return redirect('/pinjaman')->with(['warning' => 'Data pinjaman tidak ditemukan.']);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'nik' => 'required|string',
+            'tanggal_pinjaman' => 'required|date',
+            'jumlah_pinjaman' => 'required',
+            'tenor_bulan' => 'required|integer|min:1|max:60',
+            'mulai_cicil_bulan' => 'nullable|regex:/^\d{4}-\d{2}$/',
+        ]);
+
+        if ($validator->fails()) {
+            return redirect()->back()->with(['warning' => $validator->errors()->first()])->withInput();
+        }
+
+        $jumlah = (float) str_replace(['.', ','], '', $request->jumlah_pinjaman);
+        if ($jumlah <= 0) {
+            return redirect()->back()->with(['warning' => 'Jumlah pinjaman harus lebih dari Rp 0.'])->withInput();
+        }
+
+        $tenor = max(1, (int) $request->tenor_bulan);
+        $angsuranInput = str_replace(['.', ','], '', $request->nominal_angsuran_per_bulan ?? '');
+        $angsuranPerBulan = !empty($angsuranInput) && (float) $angsuranInput > 0
+            ? (float) $angsuranInput
+            : round($jumlah / $tenor, 0);
+
+        $potongGaji = $request->has('potong_gaji') ? 1 : 0;
+        $mulaiCicilBulan = $request->filled('mulai_cicil_bulan')
+            ? $request->mulai_cicil_bulan
+            : date('Y-m', strtotime($request->tanggal_pinjaman));
+
+        $oldNik = $pinjaman->nik;
+
+        DB::table('pinjaman_pegawai')->where('id', $id)->update([
+            'nik' => $request->nik,
+            'tanggal_pinjaman' => $request->tanggal_pinjaman,
+            'jumlah_pinjaman' => $jumlah,
+            'tenor_bulan' => $tenor,
+            'nominal_angsuran_per_bulan' => $angsuranPerBulan,
+            'mulai_cicil_bulan' => $mulaiCicilBulan,
+            'potong_gaji' => $potongGaji,
+            'keterangan' => $request->keterangan,
+            'updated_at' => now(),
+        ]);
+
+        $this->recalculateLoanBalance($id);
+
+        if ($oldNik !== $request->nik) {
+            $this->syncKasbonToGajiMaster($oldNik);
+        }
+
+        return redirect('/pinjaman/' . $id)->with(['success' => 'Data Pinjaman / Kasbon (' . $pinjaman->nomor_pinjaman . ') berhasil diperbarui dan disinkronkan ke Master Gaji!']);
     }
 
     /**

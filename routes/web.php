@@ -262,6 +262,7 @@ Route::group(['middleware' => ['role:administrator|admin departemen,user']], fun
     Route::get('/pinjaman', [PinjamanController::class, 'index']);
     Route::post('/pinjaman/store', [PinjamanController::class, 'store']);
     Route::get('/pinjaman/{id}', [PinjamanController::class, 'show']);
+    Route::post('/pinjaman/{id}/update', [PinjamanController::class, 'update']);
     Route::post('/pinjaman/{id}/angsuran', [PinjamanController::class, 'storeAngsuran']);
     Route::post('/pinjaman/angsuran/{id}/delete', [PinjamanController::class, 'deleteAngsuran']);
     Route::post('/pinjaman/{id}/delete', [PinjamanController::class, 'destroy']);

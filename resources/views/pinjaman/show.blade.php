@@ -34,7 +34,7 @@
                     <div class="card mb-3">
                         <div class="card-header">
                             <h3 class="card-title">Ringkasan Pinjaman / Kasbon</h3>
-                            <div class="card-actions">
+                            <div class="card-actions d-flex align-items-center gap-2">
                                 @if ($pinjaman->status === 'berjalan')
                                     <span class="badge bg-warning text-dark">Berjalan</span>
                                 @elseif ($pinjaman->status === 'lunas')
@@ -42,6 +42,9 @@
                                 @else
                                     <span class="badge bg-secondary">{{ ucfirst($pinjaman->status) }}</span>
                                 @endif
+                                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modal-edit-pinjaman">
+                                    Edit
+                                </button>
                             </div>
                         </div>
                         <div class="card-body">
@@ -175,4 +178,92 @@
             </div>
         </div>
     </div>
+
+    <!-- Modal Edit Pinjaman -->
+    <div class="modal modal-blur fade" id="modal-edit-pinjaman" tabindex="-1" role="dialog" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Edit Pinjaman / Kasbon ({{ $pinjaman->nomor_pinjaman }})</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form action="/pinjaman/{{ $pinjaman->id }}/update" method="POST">
+                    @csrf
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label class="form-label required">Guru / Karyawan</label>
+                            <select name="nik" class="form-select" required>
+                                @foreach ($karyawanList as $k)
+                                    <option value="{{ $k->nik }}" {{ $pinjaman->nik == $k->nik ? 'selected' : '' }}>
+                                        {{ $k->nama_lengkap }} ({{ $k->nik }} - {{ $k->nama_cabang ?? '-' }})
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label required">Tanggal Pinjaman</label>
+                                <input type="date" name="tanggal_pinjaman" class="form-control" value="{{ date('Y-m-d', strtotime($pinjaman->tanggal_pinjaman)) }}" required>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label">Mulai Cicil Bulan</label>
+                                <input type="month" name="mulai_cicil_bulan" class="form-control" value="{{ $pinjaman->mulai_cicil_bulan ?: date('Y-m', strtotime($pinjaman->tanggal_pinjaman)) }}">
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="col-md-7 mb-3">
+                                <label class="form-label required">Jumlah Pinjaman (Rp)</label>
+                                <input type="number" name="jumlah_pinjaman" id="edit_jumlah_pinjaman" class="form-control" value="{{ (int) round($pinjaman->jumlah_pinjaman) }}" min="1" required>
+                            </div>
+                            <div class="col-md-5 mb-3">
+                                <label class="form-label required">Tenor (Bulan)</label>
+                                <input type="number" name="tenor_bulan" id="edit_tenor_bulan" class="form-control" value="{{ $pinjaman->tenor_bulan }}" min="1" max="60" required>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Nominal Cicilan per Bulan (Rp)</label>
+                            <input type="number" name="nominal_angsuran_per_bulan" id="edit_angsuran_bulan" class="form-control" value="{{ (int) round($pinjaman->nominal_angsuran_per_bulan) }}" min="1" placeholder="Otomatis dihitung (Jumlah / Tenor)">
+                            <small class="form-hint">Otomatis tersinkron ke kolom Potongan Kasbon di Master Gaji & Slip Gaji.</small>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" name="potong_gaji" value="1" {{ $pinjaman->potong_gaji ? 'checked' : '' }}>
+                                <span class="form-check-label">Otomatis Potong di Slip Gaji Bulanan</span>
+                            </label>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label">Keterangan / Keperluan Pinjaman</label>
+                            <textarea name="keterangan" rows="2" class="form-control" placeholder="Contoh: Kasbon keperluan mendadak, dicicil 4x">{{ $pinjaman->keterangan }}</textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn me-auto" data-bs-dismiss="modal">Batal</button>
+                        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    @push('myscript')
+        <script>
+            document.addEventListener('DOMContentLoaded', function() {
+                var jml = document.getElementById('edit_jumlah_pinjaman');
+                var tenor = document.getElementById('edit_tenor_bulan');
+                var angsuran = document.getElementById('edit_angsuran_bulan');
+
+                function calcEditCicilan() {
+                    var vJml = parseFloat(jml.value || 0);
+                    var vTenor = parseInt(tenor.value || 1);
+                    if (vJml > 0 && vTenor > 0) {
+                        angsuran.value = Math.round(vJml / vTenor);
+                    }
+                }
+                if (jml && tenor) {
+                    jml.addEventListener('input', calcEditCicilan);
+                    tenor.addEventListener('input', calcEditCicilan);
+                }
+            });
+        </script>
+    @endpush
 @endsection
