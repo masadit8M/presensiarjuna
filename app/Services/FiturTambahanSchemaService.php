@@ -300,7 +300,14 @@ class FiturTambahanSchemaService
                         continue;
                     }
 
+                    $updatedAnyDetail = false;
                     foreach ($details as $d) {
+                        $wasAutoKasbon = str_contains((string) ($d->ket_potongan_kasbon ?? ''), '(KSB-');
+                        if ($periodKasbon['nominal'] <= 0 && !$wasAutoKasbon) {
+                            // Jangan timpa potongan kasbon historis/manual pada periode draft bulan sebelumnya
+                            continue;
+                        }
+
                         $totalPotongan = (float) ($d->potongan_absen ?? 0)
                             + (float) ($d->potongan_terlambat ?? 0)
                             + (float) $periodKasbon['nominal']
@@ -330,6 +337,12 @@ class FiturTambahanSchemaService
                                 DB::table('penggajian_detail')->where('id', $d->id)->update(['pdf_path' => $pdfRelPath]);
                             }
                         }
+
+                        $updatedAnyDetail = true;
+                    }
+
+                    if (!$updatedAnyDetail) {
+                        continue;
                     }
 
                     $periodeUpdate = ['updated_at' => now()];
