@@ -6,50 +6,17 @@ use App\Services\FiturTambahanSchemaService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 
 class PinjamanController extends Controller
 {
     /**
-     * Sync an employee's active kasbon installment to `gaji_master` so payroll stays in sync.
+     * Sync an employee's active kasbon installment to `gaji_master` and active payroll periods.
      */
     private function syncKasbonToGajiMaster(string $nik): float
     {
-        try {
-            if (!Schema::hasTable('gaji_master')) {
-                return 0;
-            }
-            $allNiks = FiturTambahanSchemaService::getAllNiksForKaryawan($nik);
-            $kasbonInfo = FiturTambahanSchemaService::getActiveKasbonInstallment($allNiks);
-
-            foreach ($allNiks as $targetNik) {
-                $exists = DB::table('gaji_master')->where('nik', $targetNik)->first();
-                if ($exists) {
-                    DB::table('gaji_master')->where('nik', $targetNik)->update([
-                        'potongan_kasbon' => $kasbonInfo['nominal'],
-                        'ket_potongan_kasbon' => $kasbonInfo['keterangan'],
-                        'updated_at' => now(),
-                    ]);
-                } elseif ($kasbonInfo['nominal'] > 0) {
-                    DB::table('gaji_master')->insert([
-                        'nik' => $targetNik,
-                        'gaji_pokok' => 0,
-                        'tunjangan_transportasi' => 0,
-                        'potongan_kasbon' => $kasbonInfo['nominal'],
-                        'ket_potongan_kasbon' => $kasbonInfo['keterangan'],
-                        'created_at' => now(),
-                        'updated_at' => now(),
-                    ]);
-                }
-            }
-
-            return (float) $kasbonInfo['nominal'];
-        } catch (\Throwable $e) {
-            Log::error('Gagal sinkron kasbon ke gaji_master: ' . $e->getMessage(), ['nik' => $nik]);
-            return 0;
-        }
+        return FiturTambahanSchemaService::syncKasbonToMasterAndPayroll($nik);
     }
 
     /**
@@ -145,7 +112,7 @@ class PinjamanController extends Controller
             $nomorPinjaman = sprintf('KSB-%s-%03d', $ym, $countMonth + 1);
         }
 
-        $potongGaji = $request->has('potong_gaji') ? (int) $request->potong_gaji : 1;
+        $potongGaji = $request->has('potong_gaji') ? 1 : 0;
 
         $id = DB::table('pinjaman_pegawai')->insertGetId([
             'nomor_pinjaman' => $nomorPinjaman,

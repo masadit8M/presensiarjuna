@@ -598,14 +598,13 @@ class GajiController extends Controller
                     }
                 }
 
-                $potonganKasbon = $existingSlip ? ($existingSlip->potongan_kasbon ?? 0) : ($master ? ($master->potongan_kasbon ?? 0) : 0);
-                $ketPotonganKasbon = $existingSlip ? $existingSlip->ket_potongan_kasbon : ($master->ket_potongan_kasbon ?? null);
-                if ($potonganKasbon <= 0) {
-                    $kasbonAuto = FiturTambahanSchemaService::getActiveKasbonInstallment($personNiks, substr($tglSelesai, 0, 7));
-                    if ($kasbonAuto['nominal'] > 0) {
-                        $potonganKasbon = $kasbonAuto['nominal'];
-                        $ketPotonganKasbon = $kasbonAuto['keterangan'];
-                    }
+                $kasbonAuto = FiturTambahanSchemaService::getActiveKasbonInstallment($personNiks, substr($tglSelesai, 0, 7));
+                if ($kasbonAuto['nominal'] > 0) {
+                    $potonganKasbon = $kasbonAuto['nominal'];
+                    $ketPotonganKasbon = $kasbonAuto['keterangan'];
+                } else {
+                    $potonganKasbon = $existingSlip ? ($existingSlip->potongan_kasbon ?? 0) : ($master ? ($master->potongan_kasbon ?? 0) : 0);
+                    $ketPotonganKasbon = $existingSlip ? $existingSlip->ket_potongan_kasbon : ($master->ket_potongan_kasbon ?? null);
                 }
                 $potonganBpjs = $existingSlip ? ($existingSlip->potongan_bpjs ?? 0) : ($master ? (($master->bpjs_kesehatan ?? 0) + ($master->bpjs_ketenagakerjaan ?? 0)) : 0);
                 $potonganLainnya = $existingSlip ? ($existingSlip->potongan_lainnya ?? 0) : ($master ? ($master->potongan_lainnya ?? 0) : 0);
@@ -907,14 +906,13 @@ class GajiController extends Controller
                 }
             }
 
-            $potonganKasbon = $master ? ($master->potongan_kasbon ?? 0) : 0;
-            $ketPotonganKasbon = $master->ket_potongan_kasbon ?? null;
-            if ($potonganKasbon <= 0) {
-                $kasbonAuto = FiturTambahanSchemaService::getActiveKasbonInstallment($personNiks, substr($tglSelesai, 0, 7));
-                if ($kasbonAuto['nominal'] > 0) {
-                    $potonganKasbon = $kasbonAuto['nominal'];
-                    $ketPotonganKasbon = $kasbonAuto['keterangan'];
-                }
+            $kasbonAuto = FiturTambahanSchemaService::getActiveKasbonInstallment($personNiks, substr($tglSelesai, 0, 7));
+            if ($kasbonAuto['nominal'] > 0) {
+                $potonganKasbon = $kasbonAuto['nominal'];
+                $ketPotonganKasbon = $kasbonAuto['keterangan'];
+            } else {
+                $potonganKasbon = $master ? ($master->potongan_kasbon ?? 0) : 0;
+                $ketPotonganKasbon = $master->ket_potongan_kasbon ?? null;
             }
             $potonganBpjs = $master ? (($master->bpjs_kesehatan ?? 0) + ($master->bpjs_ketenagakerjaan ?? 0)) : 0;
             $potonganLainnya = $master ? ($master->potongan_lainnya ?? 0) : 0;
@@ -1943,6 +1941,10 @@ class GajiController extends Controller
                 }
             }
         }
+
+        if ($force) {
+            FiturTambahanSchemaService::syncAllActiveKasbonToGajiMaster();
+        }
     }
 
     /**
@@ -2007,6 +2009,16 @@ class GajiController extends Controller
                 $gapok = $matched ? $matched['gaji_pokok'] : 1200000;
                 $transp = $matched ? $matched['tunjangan_transportasi'] : 150000;
                 $harian = round(($gapok + $transp) / 26, 2);
+                $existingMaster = DB::table('gaji_master')->where('nik', $mk->nik)->first();
+                $allNiksForSeed = FiturTambahanSchemaService::getAllNiksForKaryawan($mk->nik);
+                $kasbonSeed = FiturTambahanSchemaService::getActiveKasbonInstallment($allNiksForSeed);
+                $potonganKasbonSeed = $kasbonSeed['nominal'] > 0
+                    ? $kasbonSeed['nominal']
+                    : (($existingMaster && ($existingMaster->potongan_kasbon ?? 0) > 0) ? $existingMaster->potongan_kasbon : ($matched['potongan_kasbon'] ?? 0));
+                $ketKasbonSeed = $kasbonSeed['nominal'] > 0
+                    ? $kasbonSeed['keterangan']
+                    : ($existingMaster->ket_potongan_kasbon ?? null);
+
                 DB::table('gaji_master')->updateOrInsert(
                     ['nik' => $mk->nik],
                     [
@@ -2014,12 +2026,16 @@ class GajiController extends Controller
                         'tunjangan_transportasi' => $transp,
                         'gaji_harian' => $harian,
                         'tunjangan_jabatan' => $matched['tunjangan_jabatan'] ?? 0,
-                        'potongan_kasbon' => $matched['potongan_kasbon'] ?? 0,
+                        'potongan_kasbon' => $potonganKasbonSeed,
+                        'ket_potongan_kasbon' => $ketKasbonSeed,
                         'updated_at' => now(),
                     ]
                 );
             }
         }
+
+        // Keep Master Gaji potongan_kasbon in sync with active auto-deduct loans
+        FiturTambahanSchemaService::syncAllActiveKasbonToGajiMaster();
 
         $allKaryawan = DB::table('karyawan')
             ->leftJoin('gaji_master', 'karyawan.nik', '=', 'gaji_master.nik')
@@ -2126,6 +2142,23 @@ class GajiController extends Controller
             $harianCalc = ($gapok + $transp) > 0 ? round(($gapok + $transp) / 26, 2) : 0;
             $item->gaji_harian = ($item->gaji_harian ?? 0) > 0 ? $item->gaji_harian : $harianCalc;
             $item->gaji_per_jam = $item->gaji_harian > 0 ? round($item->gaji_harian / 10, 2) : 0;
+
+            // Calculate estimated total salary, total deductions (incl. kasbon), and net ending salary
+            $totalPenghasilanStandar = (float) $gapok
+                + (float) $transp
+                + (float) ($item->tunjangan_jabatan ?? 0)
+                + (float) ($item->tunjangan_konsumsi ?? 0)
+                + (float) ($item->tarif_honor_kegiatan ?? 0)
+                + (float) ($item->tarif_ekskul ?? 0)
+                + (float) ($item->tarif_lembur ?? 0)
+                + (float) ($item->insentif_pagi ?? 0)
+                + (float) ($item->hak_pool_spp ?? 0);
+            $totalPotonganStandar = (float) ($item->potongan_kasbon ?? 0)
+                + (float) ($item->bpjs_kesehatan ?? 0)
+                + (float) ($item->potongan_lainnya ?? 0);
+            $item->total_penghasilan_standar = $totalPenghasilanStandar;
+            $item->total_potongan_standar = $totalPotonganStandar;
+            $item->saldo_akhir_gaji = max(0, $totalPenghasilanStandar - $totalPotonganStandar);
 
             // Filter kode_cabang: match if employee belongs to the branch on ANY of their NIKs
             if ($request->kode_cabang && !in_array($request->kode_cabang, $data['all_kode_cabang'])) {
@@ -2420,7 +2453,12 @@ class GajiController extends Controller
                 $honorKegiatan = $master->tarif_honor_kegiatan ?? 0;
                 $honorEkskul = $master->tarif_ekskul ?? 0;
                 $upahLembur = $master->tarif_lembur ?? 0;
-                $potonganKasbon = $master->potongan_kasbon ?? 0;
+                $periodeYyyyMm = (!empty($periode->tahun) && !empty($periode->bulan))
+                    ? sprintf('%04d-%02d', $periode->tahun, $periode->bulan)
+                    : (!empty($periode->tgl_selesai) ? substr($periode->tgl_selesai, 0, 7) : null);
+                $kasbonAuto = FiturTambahanSchemaService::getActiveKasbonInstallment($personNiks, $periodeYyyyMm);
+                $potonganKasbon = $kasbonAuto['nominal'] > 0 ? $kasbonAuto['nominal'] : ($master->potongan_kasbon ?? 0);
+                $ketPotonganKasbon = $kasbonAuto['nominal'] > 0 ? $kasbonAuto['keterangan'] : ($master->ket_potongan_kasbon ?? null);
                 $potonganBpjs = ($master->bpjs_kesehatan ?? 0) + ($master->bpjs_ketenagakerjaan ?? 0);
                 $potonganLainnya = $master->potongan_lainnya ?? 0;
 
@@ -2469,7 +2507,7 @@ class GajiController extends Controller
                     'insentif_pool_tpa' => $insentifPoolTpaSlip,
                     'reward_disiplin' => $rewardDisiplinSlip,
                     'potongan_kasbon' => $potonganKasbon,
-                    'ket_potongan_kasbon' => $master->ket_potongan_kasbon,
+                    'ket_potongan_kasbon' => $ketPotonganKasbon,
                     'potongan_bpjs' => $potonganBpjs,
                     'potongan_lainnya' => $potonganLainnya,
                     'ket_potongan_lainnya' => $master->ket_potongan_lainnya,
@@ -2498,6 +2536,12 @@ class GajiController extends Controller
                 $updatedCount++;
             }
         }
+
+        $sumGaji = DB::table('penggajian_detail')->where('periode_id', $id)->sum('gaji_bersih');
+        DB::table('penggajian_periode')->where('id', $id)->update([
+            'total_gaji' => $sumGaji,
+            'updated_at' => now(),
+        ]);
 
         return redirect()->back()->with(['success' => 'Berhasil menyinkronkan standar gaji, tunjangan, dan potongan dari Master Gaji untuk ' . $updatedCount . ' slip karyawan! Presensi kehadiran tetap aman.']);
     }

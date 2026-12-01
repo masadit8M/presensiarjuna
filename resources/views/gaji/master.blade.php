@@ -94,6 +94,7 @@
                             <th style="min-width: 150px;">Insentif Pagi ≤06:30</th>
                             <th style="min-width: 150px;">Pool SPP &gt;40 Siswa</th>
                             <th style="min-width: 150px;">Potongan Kasbon / Rutin</th>
+                            <th style="min-width: 170px;">Saldo Akhir Gaji (Est.)</th>
                             <th class="text-center" style="min-width: 130px;">Aksi</th>
                         </tr>
                     </thead>
@@ -193,6 +194,17 @@
                                     <span class="text-muted">Rp 0</span>
                                 @endif
                             </td>
+                            <td class="text-nowrap">
+                                <div class="fw-bold text-success">
+                                    Rp {{ number_format($k->saldo_akhir_gaji ?? 0, 0, ',', '.') }}
+                                </div>
+                                <div class="text-muted small">
+                                    Total Rp {{ number_format($k->total_penghasilan_standar ?? 0, 0, ',', '.') }}
+                                    @if (($k->total_potongan_standar ?? 0) > 0)
+                                        <span class="text-danger">- Rp {{ number_format($k->total_potongan_standar, 0, ',', '.') }}</span>
+                                    @endif
+                                </div>
+                            </td>
                             <td class="text-center text-nowrap">
                                 <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#modalMaster{{ $k->nik }}">
                                     <svg xmlns="http://www.w3.org/2000/svg" class="icon icon-tabler icon-tabler-edit" width="16" height="16" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M9 7h-3a2 2 0 0 0 -2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2 -2v-3"/><path d="M9 15h3l8.5 -8.5a1.5 1.5 0 0 0 -3 -3l-8.5 8.5v3"/></svg>
@@ -202,7 +214,7 @@
                         </tr>
                         @empty
                         <tr>
-                            <td colspan="13" class="text-center py-4 text-muted">
+                            <td colspan="14" class="text-center py-4 text-muted">
                                 Tidak ada data karyawan.
                             </td>
                         </tr>

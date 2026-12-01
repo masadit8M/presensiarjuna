@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 class FiturTambahanSchemaService
@@ -230,5 +231,187 @@ class FiturTambahanSchemaService
         }
 
         return $result;
+    }
+
+    /**
+     * Sync an employee's active kasbon deduction to `gaji_master` across all their branch NIKs,
+     * and propagate the updated deduction + net salary (`gaji_bersih`) to active/draft payroll periods.
+     */
+    public static function syncKasbonToMasterAndPayroll(string $nik): float
+    {
+        self::ensureTablesExist();
+
+        try {
+            if (!Schema::hasTable('gaji_master')) {
+                return 0;
+            }
+
+            $allNiks = self::getAllNiksForKaryawan($nik);
+            $kasbonInfo = self::getActiveKasbonInstallment($allNiks);
+            $hasKetCol = Schema::hasColumn('gaji_master', 'ket_potongan_kasbon');
+
+            foreach ($allNiks as $targetNik) {
+                $exists = DB::table('gaji_master')->where('nik', $targetNik)->first();
+                $payload = [
+                    'potongan_kasbon' => $kasbonInfo['nominal'],
+                    'updated_at' => now(),
+                ];
+                if ($hasKetCol) {
+                    $payload['ket_potongan_kasbon'] = $kasbonInfo['keterangan'];
+                }
+
+                if ($exists) {
+                    DB::table('gaji_master')->where('nik', $targetNik)->update($payload);
+                } elseif ($kasbonInfo['nominal'] > 0) {
+                    $payload['nik'] = $targetNik;
+                    $payload['gaji_pokok'] = 0;
+                    $payload['tunjangan_transportasi'] = 0;
+                    $payload['created_at'] = now();
+                    DB::table('gaji_master')->insert($payload);
+                }
+            }
+
+            // Propagate to active/draft payroll periods so `gaji_bersih` (saldo akhir gaji) stays in sync
+            if (Schema::hasTable('penggajian_periode') && Schema::hasTable('penggajian_detail')) {
+                $activePeriods = DB::table('penggajian_periode')
+                    ->where('status', 'draft')
+                    ->get();
+
+                if ($activePeriods->isEmpty()) {
+                    $latestPeriod = DB::table('penggajian_periode')->orderBy('id', 'desc')->first();
+                    if ($latestPeriod && $latestPeriod->status !== 'terbayar') {
+                        $activePeriods = collect([$latestPeriod]);
+                    }
+                }
+
+                foreach ($activePeriods as $periode) {
+                    $periodeYyyyMm = (!empty($periode->tahun) && !empty($periode->bulan))
+                        ? sprintf('%04d-%02d', $periode->tahun, $periode->bulan)
+                        : (!empty($periode->tgl_selesai) ? substr($periode->tgl_selesai, 0, 7) : null);
+
+                    $periodKasbon = self::getActiveKasbonInstallment($allNiks, $periodeYyyyMm);
+
+                    $details = DB::table('penggajian_detail')
+                        ->where('periode_id', $periode->id)
+                        ->whereIn('nik', $allNiks)
+                        ->get();
+
+                    if ($details->isEmpty()) {
+                        continue;
+                    }
+
+                    foreach ($details as $d) {
+                        $totalPotongan = (float) ($d->potongan_absen ?? 0)
+                            + (float) ($d->potongan_terlambat ?? 0)
+                            + (float) $periodKasbon['nominal']
+                            + (float) ($d->potongan_bpjs ?? 0)
+                            + (float) ($d->potongan_lainnya ?? 0);
+
+                        $gajiBersih = max(0, (float) ($d->total_penghasilan ?? 0) - $totalPotongan);
+
+                        DB::table('penggajian_detail')->where('id', $d->id)->update([
+                            'potongan_kasbon' => $periodKasbon['nominal'],
+                            'ket_potongan_kasbon' => $periodKasbon['keterangan'],
+                            'total_potongan' => $totalPotongan,
+                            'gaji_bersih' => $gajiBersih,
+                            'updated_at' => now(),
+                        ]);
+
+                        if (!empty($d->pdf_path)) {
+                            $freshDetail = DB::table('penggajian_detail')
+                                ->join('karyawan', 'penggajian_detail.nik', '=', 'karyawan.nik')
+                                ->join('penggajian_periode', 'penggajian_detail.periode_id', '=', 'penggajian_periode.id')
+                                ->leftJoin('cabang', 'penggajian_detail.kode_cabang', '=', 'cabang.kode_cabang')
+                                ->where('penggajian_detail.id', $d->id)
+                                ->select('penggajian_detail.*', 'karyawan.nama_lengkap', 'karyawan.no_hp', 'penggajian_periode.nama_periode', 'penggajian_periode.tgl_selesai', 'cabang.nama_cabang')
+                                ->first();
+                            if ($freshDetail) {
+                                $pdfRelPath = SlipPdfService::generatePdf($freshDetail);
+                                DB::table('penggajian_detail')->where('id', $d->id)->update(['pdf_path' => $pdfRelPath]);
+                            }
+                        }
+                    }
+
+                    $sumGaji = DB::table('penggajian_detail')->where('periode_id', $periode->id)->sum('gaji_bersih');
+                    DB::table('penggajian_periode')->where('id', $periode->id)->update([
+                        'total_gaji' => $sumGaji,
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
+
+            return (float) $kasbonInfo['nominal'];
+        } catch (\Throwable $e) {
+            Log::error('Gagal sinkron kasbon ke master gaji & periode aktif: ' . $e->getMessage(), ['nik' => $nik]);
+            return 0;
+        }
+    }
+
+    /**
+     * Ensure all employees with active auto-deduct loans have up-to-date `potongan_kasbon` in `gaji_master`.
+     */
+    public static function syncAllActiveKasbonToGajiMaster(): void
+    {
+        self::ensureTablesExist();
+
+        try {
+            if (!Schema::hasTable('pinjaman_pegawai') || !Schema::hasTable('gaji_master')) {
+                return;
+            }
+
+            $activeNiks = DB::table('pinjaman_pegawai')
+                ->where('status', 'berjalan')
+                ->where('potong_gaji', 1)
+                ->where('sisa_pinjaman', '>', 0)
+                ->distinct()
+                ->pluck('nik')
+                ->toArray();
+
+            if (empty($activeNiks)) {
+                return;
+            }
+
+            $hasKetCol = Schema::hasColumn('gaji_master', 'ket_potongan_kasbon');
+            $processedNiks = [];
+
+            foreach ($activeNiks as $nik) {
+                if (isset($processedNiks[$nik])) {
+                    continue;
+                }
+
+                $allNiks = self::getAllNiksForKaryawan($nik);
+                foreach ($allNiks as $n) {
+                    $processedNiks[$n] = true;
+                }
+
+                $kasbonInfo = self::getActiveKasbonInstallment($allNiks);
+                if ($kasbonInfo['nominal'] <= 0) {
+                    continue;
+                }
+
+                foreach ($allNiks as $targetNik) {
+                    $exists = DB::table('gaji_master')->where('nik', $targetNik)->first();
+                    $payload = [
+                        'potongan_kasbon' => $kasbonInfo['nominal'],
+                        'updated_at' => now(),
+                    ];
+                    if ($hasKetCol) {
+                        $payload['ket_potongan_kasbon'] = $kasbonInfo['keterangan'];
+                    }
+
+                    if ($exists) {
+                        DB::table('gaji_master')->where('nik', $targetNik)->update($payload);
+                    } else {
+                        $payload['nik'] = $targetNik;
+                        $payload['gaji_pokok'] = 0;
+                        $payload['tunjangan_transportasi'] = 0;
+                        $payload['created_at'] = now();
+                        DB::table('gaji_master')->insert($payload);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::error('Gagal sinkron semua kasbon aktif ke gaji_master: ' . $e->getMessage());
+        }
     }
 }
